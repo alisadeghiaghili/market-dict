@@ -4146,18 +4146,39 @@
         /* ---------- Formula copy menu (text / image) ---------- */
 
         // Render the formula node to a high-resolution PNG data URL.
+        // Always exported as DARK text on a WHITE background, regardless of the
+        // site's current light/dark theme — otherwise a dark-mode user would get
+        // a near-white formula on white (invisible).
         function copyFormAsImage(mathNode) {
-            // Prefer html2canvas: it paints the live (font-loaded) node, so the
-            // image matches what the user sees. Fall back to an SVG snapshot.
-            if (window.html2canvas) {
-                return window.html2canvas(mathNode, {
-                    backgroundColor: '#ffffff',
-                    scale: 2,
-                    useCORS: true,
-                    logging: false
-                }).then(canvas => canvas.toDataURL('image/png'));
+            const prevDark = document.documentElement.classList.contains('dark');
+
+            function restore() {
+                if (prevDark) document.documentElement.classList.add('dark');
+                else document.documentElement.classList.remove('dark');
             }
-            return _formulaSvgSnapshot(mathNode);
+
+            // Force light mode so the KaTeX text is dark.
+            if (prevDark) document.documentElement.classList.remove('dark');
+
+            const doRender = () => {
+                if (window.html2canvas) {
+                    return window.html2canvas(mathNode, {
+                        backgroundColor: '#ffffff',
+                        scale: 2,
+                        useCORS: true,
+                        logging: false
+                    }).then(canvas => canvas.toDataURL('image/png'));
+                }
+                return _formulaSvgSnapshot(mathNode);
+            };
+
+            try {
+                return doRender().then(dataUrl => { restore(); return dataUrl; },
+                                             err    => { restore(); throw err; });
+            } catch (err) {
+                restore();
+                throw err;
+            }
         }
 
         // Fallback: serialize the node to an SVG foreignObject, paint to canvas.
