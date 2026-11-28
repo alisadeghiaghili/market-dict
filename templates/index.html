@@ -31,6 +31,9 @@
     <link rel="stylesheet" href="static/katex/katex.min.css">
     <script defer src="static/katex/katex.min.js"></script>
     <script defer src="static/katex/auto-render.min.js"></script>
+
+    <!-- html2canvas: render the formula to a downloadable PNG (self-hosted) -->
+    <script defer src="static/vendor/html2canvas.min.js"></script>
     
     <!-- Local Self-Hosted Tailwind CSS with CDN Fallback -->
     <script src="static/tailwind.min.js"></script>
@@ -485,6 +488,107 @@
         .dark .formula-container {
             background: #0f172a;
             border-color: #334155;
+        }
+
+        /* Formula Copy Menu (popper: text vs image) */
+        .formula-copy-menu {
+            position: fixed;
+            z-index: 100000;
+            direction: rtl;
+            min-width: 230px;
+            background: #ffffff;
+            border: 1px solid #cbd5e1;
+            border-radius: 0.85rem;
+            box-shadow: 0 12px 32px -6px rgba(15, 23, 42, 0.28);
+            padding: 0.4rem;
+            display: flex;
+            flex-direction: column;
+            gap: 0.2rem;
+            animation: fcm-pop 0.14s ease-out;
+            font-family: 'Vazirmatn', sans-serif;
+        }
+        @keyframes fcm-pop {
+            from { opacity: 0; transform: translateY(-4px) scale(0.98); }
+            to   { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        .formula-copy-menu.dark {
+            background: #0f172a;
+            border-color: #334155;
+            box-shadow: 0 12px 32px -6px rgba(0, 0, 0, 0.55);
+        }
+        .formula-copy-menu-title {
+            font-size: 11px;
+            font-weight: 700;
+            color: #64748b;
+            padding: 0.35rem 0.6rem 0.3rem;
+            letter-spacing: 0.01em;
+        }
+        .formula-copy-menu.dark .formula-copy-menu-title {
+            color: #94a3b8;
+        }
+        .formula-copy-menu-opt {
+            display: flex;
+            align-items: flex-start;
+            gap: 0.6rem;
+            width: 100%;
+            text-align: right;
+            background: transparent;
+            border: 1px solid transparent;
+            border-radius: 0.6rem;
+            padding: 0.5rem 0.6rem;
+            cursor: pointer;
+            transition: background 0.12s ease, border-color 0.12s ease;
+            font-family: inherit;
+        }
+        .formula-copy-menu-opt:hover {
+            background: #f1f5f9;
+            border-color: #e2e8f0;
+        }
+        .formula-copy-menu.dark .formula-copy-menu-opt:hover {
+            background: #1e293b;
+            border-color: #334155;
+        }
+        .formula-copy-menu-opt svg {
+            width: 18px;
+            height: 18px;
+            flex-shrink: 0;
+            margin-top: 2px;
+            color: #047857;
+        }
+        .formula-copy-menu.dark .formula-copy-menu-opt svg {
+            color: #34d399;
+        }
+        .formula-copy-menu-opt .fcmo-label {
+            display: block;
+            font-size: 12.5px;
+            font-weight: 700;
+            color: #0f172a;
+            line-height: 1.25;
+        }
+        .formula-copy-menu.dark .formula-copy-menu-opt .fcmo-label {
+            color: #f1f5f9;
+        }
+        .formula-copy-menu-opt .fcmo-desc {
+            display: block;
+            font-size: 10.5px;
+            font-weight: 500;
+            color: #64748b;
+            line-height: 1.3;
+            margin-top: 1px;
+        }
+        .formula-copy-menu.dark .formula-copy-menu-opt .fcmo-desc {
+            color: #94a3b8;
+        }
+        .formula-copy-menu-opt.busy {
+            pointer-events: none;
+            opacity: 0.75;
+        }
+        .formula-copy-menu-opt.busy svg {
+            animation: fcm-spin 0.8s linear infinite;
+        }
+        @keyframes fcm-spin {
+            from { transform: rotate(0deg); }
+            to   { transform: rotate(360deg); }
         }
     </style>
 </head>
@@ -4039,21 +4143,242 @@
             }, 1800);
         }
 
+        /* ---------- Formula copy menu (text / image) ---------- */
+
+        // Render the formula node to a high-resolution PNG data URL.
+        function copyFormAsImage(mathNode) {
+            // Prefer html2canvas: it paints the live (font-loaded) node, so the
+            // image matches what the user sees. Fall back to an SVG snapshot.
+            if (window.html2canvas) {
+                return window.html2canvas(mathNode, {
+                    backgroundColor: '#ffffff',
+                    scale: 2,
+                    useCORS: true,
+                    logging: false
+                }).then(canvas => canvas.toDataURL('image/png'));
+            }
+            return _formulaSvgSnapshot(mathNode);
+        }
+
+        // Fallback: serialize the node to an SVG foreignObject, paint to canvas.
+        function _formulaSvgSnapshot(mathNode) {
+            return new Promise((resolve, reject) => {
+                try {
+                    const clone = mathNode.cloneNode(true);
+                    clone.removeAttribute('data-raw');
+                    clone.removeAttribute('id');
+                    clone.style.maxWidth = 'none';
+                    clone.style.width = 'auto';
+
+                    const holder = document.createElement('div');
+                    holder.setAttribute('dir', 'ltr');
+                    holder.style.position = 'fixed';
+                    holder.style.left = '-100000px';
+                    holder.style.top = '0';
+                    holder.style.zIndex = '-1';
+                    holder.style.background = '#ffffff';
+                    holder.style.padding = '20px';
+                    holder.style.boxSizing = 'border-box';
+                    holder.appendChild(clone);
+                    document.body.appendChild(holder);
+
+                    const rect = clone.getBoundingClientRect();
+                    const baseW = Math.ceil(rect.width) || 0;
+                    const baseH = Math.ceil(rect.height) || 0;
+                    if (baseW === 0 || baseH === 0) {
+                        document.body.removeChild(holder);
+                        reject(new Error('فرمول هنوز رندر نشده است. لطفاً چند ثانیه صبر کنید و دوباره تلاش کنید.'));
+                        return;
+                    }
+                    const scale = 2;
+
+                    const cloneStr = new XMLSerializer().serializeToString(clone);
+                    const svg =
+                        `<svg xmlns="http://www.w3.org/2000/svg" width="${baseW}" height="${baseH}">` +
+                        `<foreignObject width="100%" height="100%">` +
+                        `<div xmlns="http://www.w3.org/1999/xhtml" style="width:${baseW}px;height:${baseH}px;background:#ffffff;">` +
+                        cloneStr + `</div></foreignObject></svg>`;
+                    const img = new Image();
+                    const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+
+                    img.onload = function () {
+                        try {
+                            const canvas = document.createElement('canvas');
+                            canvas.width = baseW * scale;
+                            canvas.height = baseH * scale;
+                            const ctx = canvas.getContext('2d');
+                            ctx.fillStyle = '#ffffff';
+                            ctx.fillRect(0, 0, canvas.width, canvas.height);
+                            ctx.scale(scale, scale);
+                            ctx.drawImage(img, 0, 0, baseW, baseH);
+                            document.body.removeChild(holder);
+                            resolve(canvas.toDataURL('image/png'));
+                        } catch (err) {
+                            document.body.removeChild(holder);
+                            reject(err);
+                        }
+                    };
+                    img.onerror = function () {
+                        document.body.removeChild(holder);
+                        reject(new Error('رندر تصویر فرمول ناموفق بود.'));
+                    };
+                    img.src = url;
+                } catch (err) {
+                    reject(err);
+                }
+            });
+        }
+
+        function downloadDataUrl(dataUrl, filename) {
+            try {
+                const a = document.createElement('a');
+                a.href = dataUrl;
+                a.download = filename;
+                a.rel = 'noopener';
+                a.style.display = 'none';
+                document.body.appendChild(a);
+                a.click();
+                setTimeout(() => { document.body.removeChild(a); }, 0);
+                return true;
+            } catch (err) {
+                console.error('Download failed:', err);
+                return false;
+            }
+        }
+
+        function saveFormulaAsPng(mathNode) {
+            copyFormAsImage(mathNode).then(dataUrl => {
+                const ok = downloadDataUrl(dataUrl, 'formula.png');
+                if (ok) {
+                    showToast('تصویر فرمول (PNG) ذخیره شد!');
+                } else {
+                    showToast('ذخیره تصویر با مشکل مواجه شد.');
+                }
+            }).catch(err => {
+                showToast(err && err.message ? err.message : 'ذخیره تصویر فرمول ناموفق بود.');
+            });
+        }
+
         function copyFormula(btn, event) {
-            if (event) event.stopPropagation();
+            if (event) {
+                // Stop the header's own click so it doesn't immediately dismiss the menu we open.
+                event.stopPropagation();
+                event.preventDefault();
+            }
             const formulaText = btn.getAttribute('data-formula') || '';
             if (!formulaText) return;
 
-            copyTextToClipboard(formulaText, () => {
-                const origHtml = btn.innerHTML;
-                btn.innerHTML = `<svg class="w-3.5 h-3.5 text-emerald-500 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"></path></svg><span class="text-emerald-600 dark:text-emerald-400 font-bold">کپی شد! ✓</span>`;
-                btn.title = 'کپی شد!';
-                showToast('فرمول محاسباتی (LaTeX) در حافظه کپی شد!');
-                setTimeout(() => {
-                    btn.innerHTML = origHtml;
-                    btn.title = 'کپی فرمول (LaTeX)';
-                }, 1800);
+            // Close any other open menu, then open this one.
+            hideFormulaCopyMenu();
+            showFormulaCopyMenu(btn, formulaText);
+        }
+
+        function showFormulaCopyMenu(anchorBtn, formulaText) {
+            hideFormulaCopyMenu();
+            const isDark = document.documentElement.classList.contains('dark') ||
+                (document.body && document.body.classList.contains('dark'));
+
+            const menu = document.createElement('div');
+            menu.className = 'formula-copy-menu' + (isDark ? ' dark' : '');
+            menu.setAttribute('dir', 'rtl');
+            menu.innerHTML =
+                `<div class="formula-copy-menu-title">نحوه کپی فرمول</div>` +
+                `<button type="button" class="formula-copy-menu-opt" data-action="text">` +
+                `   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>` +
+                `   <span class="fcmo-label">تکست (LaTeX)</span>` +
+                `   <span class="fcmo-desc">همین شکل، برای Paste در LaTeX</span>` +
+                `</button>` +
+                `<button type="button" class="formula-copy-menu-opt" data-action="image">` +
+                `   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M4 20h16a2 2 0 002-2V6a2 2 0 00-2-2H4a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>` +
+                `   <span class="fcmo-label">تصویر (PNG)</span>` +
+                `   <span class="fcmo-desc">دانلود فرمول به‌صورت عکس</span>` +
+                `</button>`;
+
+            document.body.appendChild(menu);
+
+            // Position next to the anchor button (clamped to the viewport).
+            const rect = anchorBtn.getBoundingClientRect();
+            const mw = menu.offsetWidth || 230;
+            const mh = menu.offsetHeight || 150;
+            let left = rect.right - mw;
+            let top = rect.bottom + 8;
+            const pad = 8;
+            if (left < pad) left = pad;
+            if (left + mw > window.innerWidth - pad) left = Math.max(pad, window.innerWidth - pad - mw);
+            if (top + mh > window.innerHeight - pad) top = Math.max(pad, rect.top - mh - 8);
+            menu.style.left = left + 'px';
+            menu.style.top = top + 'px';
+
+            const textOpt = menu.querySelector('[data-action="text"]');
+            const imgOpt = menu.querySelector('[data-action="image"]');
+
+            textOpt.addEventListener('click', function (e) {
+                e.stopPropagation();
+                const mathNode = anchorBtn.closest('.formula-window')
+                    ? anchorBtn.closest('.formula-window').querySelector('.katex-math') : null;
+                copyTextToClipboard(formulaText, () => {
+                    triggerCopyButtonState(anchorBtn, 'کپی شد! ✓');
+                    showToast('فرمول محاسباتی (LaTeX) در حافظه کپی شد!');
+                });
+                hideFormulaCopyMenu();
             });
+
+            imgOpt.addEventListener('click', function (e) {
+                e.stopPropagation();
+                const win = anchorBtn.closest('.formula-window');
+                const mathNode = win ? win.querySelector('.katex-math') : null;
+                if (!mathNode) {
+                    showToast('فرمول پیدا نشد. لطفاً دوباره تلاش کنید.');
+                    hideFormulaCopyMenu();
+                    return;
+                }
+                // Show a brief busy state on the image option while the PNG is rendered.
+                imgOpt.classList.add('busy');
+                imgOpt.querySelector('.fcmo-desc').textContent = 'در حال ساخت تصویر…';
+                copyFormAsImage(mathNode).then(dataUrl => {
+                    const ok = downloadDataUrl(dataUrl, 'formula.png');
+                    showToast(ok ? 'تصویر فرمول (PNG) ذخیره شد!' : 'ذخیره تصویر با مشکل مواجه شد.');
+                }).catch(err => {
+                    showToast(err && err.message ? err.message : 'ساخت تصویر فرمول ناموفق بود.');
+                }).finally(() => {
+                    hideFormulaCopyMenu();
+                });
+            });
+
+            // Dismiss on outside click / Escape / scroll / resize.
+            setTimeout(() => {
+                document.addEventListener('click', _formulaMenuOutside, true);
+            }, 0);
+            document.addEventListener('keydown', _formulaMenuEsc);
+            window.addEventListener('scroll', _formulaMenuHide, true);
+            window.addEventListener('resize', _formulaMenuHide);
+
+            function _formulaMenuOutside(ev) {
+                if (!menu.contains(ev.target) && ev.target !== anchorBtn && !anchorBtn.contains(ev.target)) {
+                    hideFormulaCopyMenu();
+                }
+            }
+            function _formulaMenuEsc(ev) {
+                if (ev.key === 'Escape') hideFormulaCopyMenu();
+            }
+            function _formulaMenuHide() {
+                hideFormulaCopyMenu();
+            }
+
+            // Keep a reference so we can clean listeners up.
+            menu._clean = function () {
+                document.removeEventListener('click', _formulaMenuOutside, true);
+                document.removeEventListener('keydown', _formulaMenuEsc);
+                window.removeEventListener('scroll', _formulaMenuHide, true);
+                window.removeEventListener('resize', _formulaMenuHide);
+            };
+        }
+
+        function hideFormulaCopyMenu() {
+            const existing = document.querySelector('.formula-copy-menu');
+            if (!existing) return;
+            if (typeof existing._clean === 'function') existing._clean();
+            existing.remove();
         }
 
         function formatRichParagraph(rawText, lang = 'fa') {
