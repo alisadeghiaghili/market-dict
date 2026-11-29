@@ -590,6 +590,24 @@
             from { transform: rotate(0deg); }
             to   { transform: rotate(360deg); }
         }
+
+        /* Clean KaTeX export box: display-size math, dark text, no site overrides.
+           The site's .formula-window-body .katex rules only target .katex inside
+           .formula-window-body, so this detached box is unaffected — but we set an
+           explicit size here so the fraction renders at display scale. */
+        .katex-export-box {
+            direction: ltr;
+            font-size: 1.4em;
+            color: #0f172a;
+            background: #ffffff;
+        }
+        .katex-export-box .katex-display {
+            margin: 0.25rem 0;
+        }
+        .katex-export-box .katex {
+            color: #0f172a;
+            font-size: 1.25em;
+        }
     </style>
 </head>
 <body class="bg-slate-50 text-slate-800 dark:bg-slate-950 dark:text-slate-100 min-h-screen transition-colors duration-200">
@@ -4185,41 +4203,108 @@
             });
         }
 
-        // Render the formula to a high-resolution PNG data URL.
-        // Captures the WHOLE .formula-window (not the thin .katex-math wrapper):
-        // html2canvas lays out the fraction correctly only at the window's full
-        // height — the wrapper comes out squeezed/cramped ("بهم‌ریخته").
-        // Always exported as DARK text on WHITE regardless of the site theme.
-        function copyFormAsImage(mathNode) {
-            const windowEl = mathNode ? mathNode.closest('.formula-window') : null;
-            const captureNode = windowEl || mathNode;
-            const prevDark = document.documentElement.classList.contains('dark');
+        // Build a clean, self-contained KaTeX render of the formula for export:
+        // no window border/box-shadow, no flex-centering, no width:100% override,
+        // always light (dark text). Re-rendering via katex.render (rather than
+        // copying the live node) lays the \frac out correctly — numerator over
+        // denominator — instead of html2canvas squeezing/overlapping it.
+        function _buildCleanFormula(mathNode) {
+            const host = document.createElement('div');
+            host.setAttribute('dir', 'ltr');
+            host.style.position = 'fixed';
+            host.style.left = '-100000px';
+            host.style.top = '0';
+            host.style.zIndex = '-1';
+            host.style.background = '#ffffff';
+            host.style.padding = '14px';
+            host.style.boxSizing = 'border-box';
 
-            function restore() {
-                if (prevDark) document.documentElement.classList.add('dark');
-                else document.documentElement.classList.remove('dark');
+            const box = document.createElement('div');
+            box.className = 'katex-export-box';
+            box.style.background = '#ffffff';
+            host.appendChild(box);
+            document.body.appendChild(host);
+
+            let latex = '';
+            const raw = (mathNode && mathNode.getAttribute('data-raw')) || '';
+            if (raw) {
+                latex = raw.replace(/^\$\$/, '').replace(/\$\$$/, '').trim();
+            } else if (mathNode && mathNode.textContent) {
+                latex = mathNode.textContent.trim();
             }
 
-            // Force light mode so the KaTeX text is dark.
+            // Re-render with KaTeX in display mode into the clean box.
+            if (window.katex && latex) {
+                try {
+                    window.katex.render(latex, box, {
+                        displayMode: true,
+                        throwOnError: false,
+                        output: 'html'
+                    });
+                } catch (e) {
+                    box.textContent = latex; // last resort
+                }
+            } else if (latex) {
+                box.textContent = latex;
+            }
+
+            return { host, box };
+        }
+
+        function _removeCleanFormula(host) {
+            if (host && host.parentNode) host.parentNode.removeChild(host);
+        }
+
+        // Render the formula to a high-resolution PNG data URL.
+        // Re-renders the LaTeX into a clean box (correct fraction layout, no
+        // frame), always DARK text on WHITE regardless of the site theme.
+        function copyFormAsImage(mathNode) {
+            const prevDark = document.documentElement.classList.contains('dark');
             if (prevDark) document.documentElement.classList.remove('dark');
 
-            const doRender = () => {
+            const cleanup = () => {
+                if (prevDark) document.documentElement.classList.add('dark');
+                else document.documentElement.classList.remove('dark');
+            };
+
+            const { host, box } = _buildCleanFormula(mathNode);
+
+            // Let the re-rendered formula finish laying out (fonts + fraction
+            // stacking) before html2canvas captures it.
+            function settle() {
+                const fontReady = (document.fonts && document.fonts.ready)
+                    ? document.fonts.ready : Promise.resolve();
+                return fontReady.then(() => new Promise(r => requestAnimationFrame(() =>
+                    requestAnimationFrame(() => r())))).then(() => new Promise(r =>
+                    setTimeout(r, 60)));
+            }
+
+            const doRender = () => settle().then(() => {
                 if (window.html2canvas) {
-                    return window.html2canvas(captureNode, {
+                    return window.html2canvas(box, {
                         backgroundColor: '#ffffff',
                         scale: 2,
                         useCORS: true,
                         logging: false
-                    }).then(canvas => _trimWhitePng(canvas.toDataURL('image/png'), 12));
+                    }).then(canvas => {
+                        _removeCleanFormula(host);
+                        return _trimWhitePng(canvas.toDataURL('image/png'), 10);
+                    });
                 }
-                return _formulaSvgSnapshot(mathNode).then(dataUrl => _trimWhitePng(dataUrl, 4));
-            };
+                // Fallback: serialize the clean box to an SVG snapshot.
+                return _formulaSvgSnapshot(box).then(dataUrl => {
+                    _removeCleanFormula(host);
+                    return _trimWhitePng(dataUrl, 4);
+                });
+            });
 
             try {
-                return doRender().then(dataUrl => { restore(); return dataUrl; },
-                                             err    => { restore(); throw err; });
+                return doRender()
+                    .then(dataUrl => { cleanup(); return dataUrl; },
+                          err    => { _removeCleanFormula(host); cleanup(); throw err; });
             } catch (err) {
-                restore();
+                _removeCleanFormula(host);
+                cleanup();
                 throw err;
             }
         }
