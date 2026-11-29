@@ -4145,11 +4145,54 @@
 
         /* ---------- Formula copy menu (text / image) ---------- */
 
-        // Render the formula node to a high-resolution PNG data URL.
-        // Always exported as DARK text on a WHITE background, regardless of the
-        // site's current light/dark theme — otherwise a dark-mode user would get
-        // a near-white formula on white (invisible).
+        // Trim white margin around the ink of a PNG data URL (keeps a small pad).
+        function _trimWhitePng(dataUrl, pad) {
+            return new Promise((resolve) => {
+                const img = new Image();
+                img.onload = () => {
+                    const c = document.createElement('canvas');
+                    c.width = img.width; c.height = img.height;
+                    const ctx = c.getContext('2d');
+                    ctx.drawImage(img, 0, 0);
+                    const d = ctx.getImageData(0, 0, img.width, img.height).data;
+                    const W = img.width, H = img.height;
+                    let top = H, bot = -1, left = W, right = -1;
+                    for (let y = 0; y < H; y++) {
+                        for (let x = 0; x < W; x++) {
+                            const i = (y * W + x) * 4;
+                            const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+                            if (lum < 250) {
+                                if (y < top) top = y;
+                                if (y > bot) bot = y;
+                                if (x < left) left = x;
+                                if (x > right) right = x;
+                            }
+                        }
+                    }
+                    if (bot < 0) { resolve(dataUrl); return; } // nothing to trim
+                    top = Math.max(0, top - pad); left = Math.max(0, left - pad);
+                    bot = Math.min(H - 1, bot + pad); right = Math.min(W - 1, right + pad);
+                    const tw = right - left + 1, th = bot - top + 1;
+                    const out = document.createElement('canvas');
+                    out.width = tw; out.height = th;
+                    const octx = out.getContext('2d');
+                    octx.fillStyle = '#ffffff'; octx.fillRect(0, 0, tw, th);
+                    octx.drawImage(c, left, top, tw, th, 0, 0, tw, th);
+                    resolve(out.toDataURL('image/png'));
+                };
+                img.onerror = () => resolve(dataUrl);
+                img.src = dataUrl;
+            });
+        }
+
+        // Render the formula to a high-resolution PNG data URL.
+        // Captures the WHOLE .formula-window (not the thin .katex-math wrapper):
+        // html2canvas lays out the fraction correctly only at the window's full
+        // height — the wrapper comes out squeezed/cramped ("بهم‌ریخته").
+        // Always exported as DARK text on WHITE regardless of the site theme.
         function copyFormAsImage(mathNode) {
+            const windowEl = mathNode ? mathNode.closest('.formula-window') : null;
+            const captureNode = windowEl || mathNode;
             const prevDark = document.documentElement.classList.contains('dark');
 
             function restore() {
@@ -4162,14 +4205,14 @@
 
             const doRender = () => {
                 if (window.html2canvas) {
-                    return window.html2canvas(mathNode, {
+                    return window.html2canvas(captureNode, {
                         backgroundColor: '#ffffff',
                         scale: 2,
                         useCORS: true,
                         logging: false
-                    }).then(canvas => canvas.toDataURL('image/png'));
+                    }).then(canvas => _trimWhitePng(canvas.toDataURL('image/png'), 12));
                 }
-                return _formulaSvgSnapshot(mathNode);
+                return _formulaSvgSnapshot(mathNode).then(dataUrl => _trimWhitePng(dataUrl, 4));
             };
 
             try {
