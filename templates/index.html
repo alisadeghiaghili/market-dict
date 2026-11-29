@@ -4203,11 +4203,88 @@
             });
         }
 
+        // KaTeX 0.16.x collapses a \frac whose \text{} labels are Persian/RTL
+        // (numerator, bar and denominator overlap). Translating the labels to
+        // English makes the fraction render at full height, so the exported
+        // image is a clean, correctly-stacked, universally-readable formula.
+        // (The text/LaTeX copy option is unaffected — it keeps the original.)
+        const _FORMULA_FA_EN = {
+            'نقطه سربه‌سر (BEP)': 'Break-Even Point (BEP)',
+            'نقطه سربه‌سر': 'Break-Even Point',
+            'نقطه سر به سر': 'Break-Even Point',
+            'کل هزینه‌های ثابت': 'Total Fixed Costs',
+            'کل هزینه های ثابت': 'Total Fixed Costs',
+            'هزینه‌های ثابت': 'Fixed Costs',
+            'هزینه های ثابت': 'Fixed Costs',
+            'قیمت فروش هر واحد': 'Price per Unit',
+            'قیمت هر واحد': 'Price per Unit',
+            'هزینه متغیر هر واحد': 'Variable Cost per Unit',
+            'هزینه‌ی متغیر هر واحد': 'Variable Cost per Unit',
+            'هزینه متغیر': 'Variable Cost',
+            'درآمد خالص عملیاتی (NOI)': 'Net Operating Income (NOI)',
+            'درآمد خالص عملیاتی': 'Net Operating Income',
+            'تعهدات جاری': 'Current Obligations',
+            'بدهی‌های جاری': 'Current Liabilities',
+            'سود قبل از بهره و مالیات': 'Earnings Before Interest and Taxes',
+            'سود عملیاتی': 'Operating Profit',
+            'ارزش بازار سهام': 'Market Value of Equity',
+            'ارزش بازار بدهی': 'Market Value of Debt',
+            'ارزش کل': 'Total Value',
+            'سود سهام‌داران': 'Cost of Equity',
+            'سود بدهی‌داران': 'Cost of Debt',
+            'نرخ مالیات': 'Tax Rate',
+            'بازده بازار': 'Market Return',
+            'بازده دارایی بی‌ریسک': 'Risk-Free Asset Return',
+            'بازده دارایی بی ریسک': 'Risk-Free Asset Return',
+            'نسبت پوشش اصل و بهره بدهی (DSCR)': 'Debt Service Coverage Ratio (DSCR)',
+            'نسبت پوشش اصل و بهره بدهی': 'Debt Service Coverage Ratio',
+            'اصل و بهره': 'Principal and Interest',
+            'بازده': 'Return',
+            'ریسک': 'Risk',
+            'انحراف معیار': 'Standard Deviation',
+            'واریانس': 'Variance',
+            'میانگین': 'Average',
+            'اصل': 'Principal',
+            'بهره': 'Interest',
+            'بدهی': 'Debt',
+            'سرمایه': 'Equity',
+            'سود': 'Profit',
+            'هزینه': 'Cost',
+            'ثابت': 'Fixed',
+            'متغیر': 'Variable',
+            'کل': 'Total',
+            'واحد': 'Unit',
+            'قیمت': 'Price',
+            'فروش': 'Sales',
+            'درآمد': 'Income',
+            'خرید': 'Purchase',
+            'مجموع': 'Sum',
+            'ضریب': 'Ratio',
+            'نسبت': 'Ratio',
+        };
+
+        function _translateFormulaLatex(latex) {
+            if (!latex) return latex;
+            let out = latex;
+            const keys = Object.keys(_FORMULA_FA_EN).sort((a, b) => b.length - a.length);
+            // Translate \text{...} content (longest keys first so phrases win).
+            out = out.replace(/\\text\{([^}]*)\}/g, (m, inner) => {
+                let t = inner.trim();
+                for (const k of keys) {
+                    if (t === k) { t = _FORMULA_FA_EN[k]; break; }
+                }
+                return '\\text{' + t + '}';
+            });
+            // Best-effort: translate remaining bare Persian phrases.
+            for (const k of keys) {
+                out = out.split(k).join(_FORMULA_FA_EN[k]);
+            }
+            return out;
+        }
+
         // Build a clean, self-contained KaTeX render of the formula for export:
         // no window border/box-shadow, no flex-centering, no width:100% override,
-        // always light (dark text). Re-rendering via katex.render (rather than
-        // copying the live node) lays the \frac out correctly — numerator over
-        // denominator — instead of html2canvas squeezing/overlapping it.
+        // always light (dark text), English labels so the fraction stacks.
         function _buildCleanFormula(mathNode) {
             const host = document.createElement('div');
             host.setAttribute('dir', 'ltr');
@@ -4232,6 +4309,11 @@
             } else if (mathNode && mathNode.textContent) {
                 latex = mathNode.textContent.trim();
             }
+
+            // Translate Persian labels to English so the \frac renders at full
+            // height (KaTeX collapses Persian \text{} fractions). The on-screen
+            // formula and the text/LaTeX copy keep the original Persian.
+            latex = _translateFormulaLatex(latex);
 
             // Re-render with KaTeX in display mode into the clean box.
             if (window.katex && latex) {
